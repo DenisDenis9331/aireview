@@ -1018,7 +1018,7 @@ jobs:
           persist-credentials: false
       - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
         with:
-          ruby-version: '3.3'
+          ruby-version: '4.0.10'
       - run: gem install aireview -v '~> 2.3'
       - run: aireview review "$PR_URL" --post
         env:
