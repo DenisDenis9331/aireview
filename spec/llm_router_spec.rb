@@ -67,6 +67,13 @@ RSpec.describe Aireview::LlmRouter do
   end
 
   describe 'a single model without fallbacks' do
+    it 'retries a timeout when there is no fallback' do
+      result, calls = run(script: {'gemini-a' => [Timeout::Error.new, 'ok']})
+
+      expect(result).to eq('ok')
+      expect(calls).to eq(%w[gemini-a@0 gemini-a@30])
+    end
+
     it 'sends three requests with a short pause and a quarantine between them, then fails' do
       expect do
         run(script: {'gemini-a' => [overloaded_error, overloaded_error, overloaded_error]})
@@ -176,6 +183,20 @@ RSpec.describe Aireview::LlmRouter do
     let(:routing) do
       Aireview::ModelPool.new(items: models, provider: 'gemini', limits: {'generate' => 400_000, 'critique' => 400_000},
                               starts: {'generate' => 'gemini-flash'}, allow_weaker: allow_weaker)
+    end
+
+    it 'switches immediately on a generate timeout and prefers the stronger critic after quarantine' do
+      result, calls = run(script: {'gemini-flash' => [Timeout::Error.new], 'gemini-lite' => ['from lite']})
+
+      expect(result).to eq('from lite')
+      expect(calls).to eq(%w[gemini-flash@0 gemini-lite@0])
+      expect(sleeps).to be_empty
+
+      _, calls = run(stage: 'critique', script: {'gemini-pro' => [Timeout::Error.new, missing_model_error('gemini-pro')],
+                                                 'gemini-flash' => ['critique'], 'gemini-lite' => ['self']})
+
+      expect(calls).to eq(%w[gemini-pro@0 gemini-pro@30 gemini-flash@120])
+      expect(router.models['critique']).to eq('gemini/gemini-flash')
     end
 
     # A self-check by the same model is the last resort: only when the
@@ -377,6 +398,22 @@ RSpec.describe Aireview::LlmRouter do
         answer
       end
       [result, calls]
+    end
+
+    it 'does not try a fallback when a timeout consumes the remaining budget' do
+      allow(config).to receive(:llm_time_budget).and_return(60)
+      attempted = []
+
+      expect do
+        router.call(stage: 'generate', request_chars: 10) do |route, timeout|
+          attempted << route.candidate.model
+          now[:time] += timeout
+          raise Timeout::Error
+        end
+      end.to raise_error(Aireview::ApiError, /LLM time budget of 60s is exhausted/)
+
+      expect(attempted).to eq(['gemini-a'])
+      expect(sleeps).to be_empty
     end
 
     it 'skips a pause that does not fit, moves on, and fails once the budget is gone' do
