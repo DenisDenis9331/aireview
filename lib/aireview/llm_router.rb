@@ -43,8 +43,7 @@ module Aireview
     }.freeze
 
     MAX_ATTEMPTS_PER_MODEL = ModelState::MAX_REQUESTS_PER_STAGE
-    # The first failure of a visit to a model gets one short retry, the
-    # second one a quarantine and the next model.
+    # Overload gets one short retry before a quarantine and the next model.
     SHORT_RETRY_DELAY = 30.0
     SHORT_RETRY_JITTER_RANGE = 0.85..1.15
     RATE_LIMIT_BASE_DELAY = 2.0
@@ -82,7 +81,8 @@ module Aireview
         slot = slots.empty? ? nil : ready_slot(stage, slots, visits)
         raise exhausted_error(stage, visits, pinned) unless slot
 
-        status, value = try_candidate(stage, slot, visits, &request)
+        fallback_on_timeout = stage == 'generate' && slots.any? { |other| !other.candidate.same_model?(slot.candidate) }
+        status, value = try_candidate(stage, slot, visits, fallback_on_timeout:, &request)
         return value if status == :ok
       end
     end
@@ -223,11 +223,11 @@ module Aireview
 
     # Every visit either sends a request or excludes the model: otherwise the
     # walk round the pool would never stop.
-    def try_candidate(stage, slot, visits, &)
+    def try_candidate(stage, slot, visits, fallback_on_timeout:, &)
       key = @config.candidate_api_keys(slot.candidate).first
       route = Route.new(candidate: slot.candidate, candidate_index: slot.index, key: key)
       log_switch(stage, route, visits)
-      status, response = try_route(stage, route, visits, &)
+      status, response = try_route(stage, route, visits, fallback_on_timeout:, &)
       return [:ok, remember(stage, route, response)] if status == :ok
 
       [:next_model, nil]
@@ -236,7 +236,7 @@ module Aireview
     # A visit to a route: requests until an answer, a retry or a refusal. try
     # is the request number within this visit; the per-stage counter of the
     # model is kept by ModelState.
-    def try_route(stage, route, visits)
+    def try_route(stage, route, visits, fallback_on_timeout:)
       model = state(route.candidate)
       try = 0
       loop do
@@ -248,19 +248,23 @@ module Aireview
         begin
           return [:ok, yield(route, request_timeout)]
         rescue StandardError => e
-          decision = handle_failure(stage, route, try, e, visits)
+          visit = Visit.new(route: route, kind: LlmFailure.classify(e), tries: try, error: e)
+          retry_allowed = try == 1 && !(visit.kind == :timeout && fallback_on_timeout)
+          decision = handle_failure(stage, visit, visits, retry_allowed:)
           return [decision, nil] unless decision == :retry
         end
       end
     end
 
     # :retry — the pause has been waited out, retry; otherwise the decision for the route.
-    def handle_failure(stage, route, try, error, visits)
-      kind = LlmFailure.classify(error)
+    def handle_failure(stage, visit, visits, retry_allowed:)
+      kind = visit.kind
+      route = visit.route
+      error = visit.error
       raise error if kind == :unhandled
 
       @logger.warn("LLM #{stage} request failed (#{route}): #{error.class}: #{error.message}")
-      decision, delay = decide(kind, try, error)
+      decision, delay = decide(kind, error, retry_allowed:)
       raise ApiError, single_route_message(error) if decision == :fail
 
       if decision == :retry
@@ -269,7 +273,7 @@ module Aireview
         decision = :next_model
       end
       record_failure(stage, route, kind, decision, error)
-      visits << Visit.new(route: route, kind: kind, tries: try, error: error)
+      visits << visit
       decision
     end
 
@@ -281,12 +285,12 @@ module Aireview
     end
 
     # :retry with a delay, :next_model or :fail.
-    def decide(kind, try, error)
+    def decide(kind, error, retry_allowed:)
       case kind
       when :fatal then [:fail]
       when :unavailable, :daily_quota then [:next_model]
-      when :rate_limit then try == 1 ? [:retry, rate_limit_delay(error)] : [:next_model]
-      else try == 1 ? [:retry, short_delay] : [:next_model]
+      when :rate_limit then retry_allowed ? [:retry, rate_limit_delay(error)] : [:next_model]
+      else retry_allowed ? [:retry, short_delay] : [:next_model]
       end
     end
 

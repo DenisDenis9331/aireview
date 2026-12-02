@@ -340,13 +340,13 @@ address with `/v1` matches the
 [Ollama configuration in RubyLLM](https://rubyllm.com/configuration-providers/).
 `LLM_TIMEOUT` sets the timeout of every LLM request in seconds; for a slow
 local model it can be raised, but not without limit: a hung request holds
-the job for exactly that long while a fallback model sits idle. An
-"overloaded" (503) answer from the provider or a timeout does not fail the
-run right away: the model gets one short retry (~30 s), then goes into
-quarantine for two minutes while the request goes to the next model;
-without a fallback model the router waits for the quarantine to end and
-tries once more. Three requests per model per stage in total (see "Fallback
-models"). Only the failed stage is repeated, not the whole run.
+the job for exactly that long while a fallback model sits idle. On a timeout
+with a fallback model in Generate, the router quarantines the model and
+moves on immediately. On overload (503), and on timeouts in Critique or
+without a fallback, the model gets one short retry (~30 s) before quarantine.
+The router can revisit it once quarantine expires, up to three requests per
+model per stage (see "Fallback models"). Only the failed stage is repeated,
+not the whole run.
 
 Project rules live in `.aireview.yml`. The `generate.model` and
 `critique.model` settings are not inherited from the base `llm` settings: a
@@ -540,7 +540,8 @@ What happens on which error:
 |---|---|
 | Daily quota (`quotaId` like `…PerDay…` in Google's answer) | No retries: the model is excluded until the end of the run so that Critique and the JSON repair do not hit it again, and the request goes to the next one. |
 | Per-minute limit (429 with a "retry in N s" hint) | One retry after the hinted delay, then the model is quarantined for the hinted time and the request goes to the next one. |
-| Overloaded (503) or timeout | One short retry (~30 s), then a quarantine of `llm.overloaded_quarantine` / `LLM_OVERLOADED_QUARANTINE` (120 s by default) and the next model. |
+| Timeout in Generate with a fallback | Quarantine the model immediately and move to the next one. |
+| Overloaded (503), timeout in Critique, or timeout without a fallback | One short retry (~30 s), then a quarantine of `llm.overloaded_quarantine` / `LLM_OVERLOADED_QUARANTINE` (120 s by default) and the next model. |
 | The provider has no such model (the answer text names the model: retired, a typo, not pulled into Ollama) | No retries: the model is excluded until the end of the run, the request goes to the next one. A bare 404 without such text is fatal: a wrong `LLM_API_BASE` answers the same, and the next model will not help. |
 | An invalid result (not JSON, not the schema, foreign ids in the verdicts) — and still invalid after one repair by the same model | The model is excluded for this stage, the stage starts over on the next model with the original request. For Critique the candidates already obtained are kept, Generate is not repeated. |
 | Other API errors (context length, auth) | The run fails right away: a fallback model would answer the same. |
