@@ -1078,8 +1078,8 @@ bundle exec rspec spec/secret_scrubber_spec.rb
 Releases are published to RubyGems.org by the `Release` workflow through
 [trusted publishing](https://guides.rubygems.org/trusted-publishing/).
 
-1. Bump `Aireview::VERSION` in `lib/aireview/version.rb` and add a matching
-   version section in `CHANGELOG.md`.
+1. Bump `Aireview::VERSION` in `lib/aireview/version.rb`, run `bundle lock`
+   to update `Gemfile.lock`, and add a matching section in `CHANGELOG.md`.
 2. Land the release commit on GitHub `main`. With `github` set to the
    GitHub remote, tag that commit with the `v` prefix and push the tag.
 
@@ -1095,9 +1095,10 @@ Releases are published to RubyGems.org by the `Release` workflow through
 
 ### Releasing the GitLab image
 
-1. Merge the version and changes into `master` in the canonical GitLab
-   project. With `upstream` set to that GitLab remote, tag the release
-   commit without a `v` prefix and push the tag.
+1. Bump the version, update `Gemfile.lock` and `CHANGELOG.md`, and merge the
+   changes into `master` in the canonical GitLab project. With `upstream`
+   set to that GitLab remote, tag the release commit without a `v` prefix
+   and push the tag.
 
    ```bash
    git fetch upstream master
@@ -1105,10 +1106,9 @@ Releases are published to RubyGems.org by the `Release` workflow through
    git push upstream refs/tags/2.3.1
    ```
 
-2. Open the pipeline for `2.3.1` and verify that `build:image` pushed the
-   tagged image. Run `check:models` and verify the result before rollout.
-   The job is currently manual and allowed to fail, so a green tag
-   pipeline alone does not verify the models.
+2. Open the pipeline for `2.3.1`, verify that `build:image` pushed the
+   tagged image, and check that the image starts. Use the optional manual
+   job `check:models` to probe the models configured in the image.
 3. Open an MR from `master` to `stable` if the template on `master`
    already pins the verified tag. Otherwise, branch from `stable`, set
    `AIREVIEW_IMAGE_TAG` in `templates/review.gitlab-ci.yml` to the verified
