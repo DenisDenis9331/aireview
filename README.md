@@ -975,12 +975,8 @@ The `stable` branch is managed: the copy of the template there pins
 project that includes the template is one edit of `stable`. A project can
 pin another version by overriding `AIREVIEW_IMAGE_TAG` in its `variables`.
 
-A release of the image is: tag → `aireview models check` on the image
-defaults (an API error or an answer off the schema for any model stops the
-pipeline, the image is not built, the previous version stays in the
-registry) → build and push → set the new tag in `stable`. The same check on
-a schedule (once a day) is the early signal that the provider retired a
-model — otherwise the first to learn about it is a live MR.
+See [Releasing the GitLab image](#releasing-the-gitlab-image) for publishing
+an image and updating `stable`.
 
 ## GitHub Actions
 
@@ -1077,23 +1073,48 @@ bundle exec rspec spec/secret_scrubber_spec.rb
 
 ## Releasing
 
-Releases are published to RubyGems.org by the `Release` workflow through
-[trusted publishing](https://guides.rubygems.org/trusted-publishing/), so no
-API key is stored anywhere. To cut a release:
+### Releasing the Ruby gem on GitHub
 
-1. Bump `Aireview::VERSION` in `lib/aireview/version.rb` and move the
-   `Unreleased` section of `CHANGELOG.md` under the new version.
-2. Commit, then tag the commit with the same version and push the tag:
+Releases are published to RubyGems.org by the `Release` workflow through
+[trusted publishing](https://guides.rubygems.org/trusted-publishing/).
+
+1. Bump `Aireview::VERSION` in `lib/aireview/version.rb` and add a matching
+   version section in `CHANGELOG.md`.
+2. Land the release commit on GitHub `main`. With `github` set to the
+   GitHub remote, tag that commit with the `v` prefix and push the tag.
 
    ```bash
-   git tag v0.2.0
-   git push github main v0.2.0
+   git fetch github main
+   git tag v2.3.1 github/main
+   git push github refs/tags/v2.3.1
    ```
 
-The workflow refuses to run when the tag does not match `Aireview::VERSION`,
-runs the test suite, builds the gem, pushes it and then creates a GitHub
-release for the tag with the matching `CHANGELOG.md` section as its notes and
-the built `.gem` attached.
+3. Check that the `Release` workflow succeeded. It checks the tag and
+   changelog, runs the test suite, publishes the gem to RubyGems.org, and
+   creates a GitHub release with the notes and the built `.gem` attached.
+
+### Releasing the GitLab image
+
+1. Merge the version and changes into `master` in the canonical GitLab
+   project. With `upstream` set to that GitLab remote, tag the release
+   commit without a `v` prefix and push the tag.
+
+   ```bash
+   git fetch upstream master
+   git tag 2.3.1 upstream/master
+   git push upstream refs/tags/2.3.1
+   ```
+
+2. Open the pipeline for `2.3.1` and verify that `build:image` pushed the
+   tagged image. Run `check:models` and verify the result before rollout.
+   The job is currently manual and allowed to fail, so a green tag
+   pipeline alone does not verify the models.
+3. Open an MR from `master` to `stable` if the template on `master`
+   already pins the verified tag. Otherwise, branch from `stable`, set
+   `AIREVIEW_IMAGE_TAG` in `templates/review.gitlab-ci.yml` to the verified
+   tag, and open the MR into `stable`. Merge it to roll out the image to
+   projects that include `ref: stable`. To roll back, restore the previous
+   verified tag in the same file on `stable`.
 
 ## Changelog
 

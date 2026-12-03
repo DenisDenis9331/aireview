@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.1
+
+- When Generate times out and another model is available, the router
+  quarantines the timed-out model and switches immediately. Generate without
+  a fallback and Critique still retry a timeout before quarantine.
+
 ## 2.3.0
 
 - The report always shows a `Models: generate — …, critique — …` line with the
